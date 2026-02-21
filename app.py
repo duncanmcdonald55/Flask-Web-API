@@ -42,27 +42,29 @@ def health():
 
 # Get samples
 
-@app.route("/samples", methods=["GET","POST"])
+@app.route("/samples", methods=["GET"])
 def get_samples():
-    if request.method == "GET":
+    query = Sample.query
 
-        query = Sample.query
-
-        min_motility = request.args.get("min_motility")
-        if min_motility:
-            try:
-                min_motility = int(min_motility)
-                query = query.filter(Sample.motility_percentage >= min_motility)
-            except (ValueError, TypeError):
-                return jsonify({"error": "incorrect args past into route"}), 400
-        patient_id = request.args.get("patient_id")
-        if patient_id:
-            query = query.filter(Sample.patient_id == patient_id)
+    min_motility = request.args.get("min_motility")
+    if min_motility:
+        try:
+            min_motility = float(min_motility)
+            query = query.filter(Sample.motility_percentage >= min_motility)
+        except (ValueError, TypeError):
+            return jsonify({"error": "incorrect args past into route"}), 400
+    patient_id = request.args.get("patient_id")
+    if patient_id:
+        query = query.filter(Sample.patient_id == patient_id)
         
-        samples = query.all()
+    samples = query.all()
 
         
-        return jsonify([samp.to_dict() for samp in samples]), 200
+    return jsonify([samp.to_dict() for samp in samples]), 200
+
+@app.route("/samples", methods=["POST"])
+def post_samples():
+    
     
     if not request.is_json:
         return jsonify({"error": "must be in JSON format"}), 415
