@@ -1,6 +1,8 @@
 from flask import Flask, request, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime
+from functools import wraps
+import os
 
 app = Flask(__name__)
 
@@ -36,6 +38,20 @@ class Sample(db.Model):
 with app.app_context():
     db.create_all()
 
+def require_api_key(view_function):
+    @wraps(view_function)
+    def decorated_function(*args, **kwargs):
+        api_key = request.headers.get("X-API-Key")
+
+        expected_key = os.getenv("API_KEY", "dev-secret-key-123")
+
+        if not api_key or api_key != expected_key:
+            return jsonify({"error":"Unauthorized","message":"Valid X-API"}), 401
+        
+        return view_function(*args, **kwargs)
+    return decorated_function
+
+
 @app.route("/health", methods=["GET"])
 def health():
     return jsonify({"status": "healthy"}), 200
@@ -43,6 +59,7 @@ def health():
 # Get samples
 
 @app.route("/samples", methods=["GET"])
+@require_api_key
 def get_samples():
     query = Sample.query
 
@@ -63,6 +80,7 @@ def get_samples():
     return jsonify([samp.to_dict() for samp in samples]), 200
 
 @app.route("/samples", methods=["POST"])
+@require_api_key
 def post_samples():
     
     
@@ -103,12 +121,14 @@ def post_samples():
 
 # Get samples by id
 @app.route("/samples/<int:sample_id>", methods=["GET"])
+@require_api_key
 def find_sample(sample_id):
     sample = db.get_or_404(Sample, sample_id)
     return jsonify(sample.to_dict()), 200
 
 # update samples (partial okay)
 @app.route("/samples/<int:sample_id>", methods=["PUT"])
+@require_api_key
 def update_sample(sample_id):
     sample = db.get_or_404(Sample, sample_id)
    
@@ -148,6 +168,7 @@ def update_sample(sample_id):
     return jsonify(sample.to_dict()), 200
 
 @app.route("/samples/<int:sample_id>", methods=["DELETE"])
+@require_api_key
 def delete_sample(sample_id):
     sample = db.get_or_404(Sample, sample_id)
     db.session.delete(sample)
