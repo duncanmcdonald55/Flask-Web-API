@@ -1,22 +1,40 @@
 from flask import Flask, request, jsonify
+from flask_sqlalchemy import SQLAlchemy
 from datetime import datetime
 
 app = Flask(__name__)
 
-samples = []
+app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:////app/data/samples.db"
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
-def find_sample_by_id(id):
-    for sample in samples:
-        if sample["id"] == id:
-            return sample
-    return None 
+db = SQLAlchemy(app)
 
 def verify_date(date):
     try:
         parsed_date = datetime.strptime(date, "%Y-%m-%d")
         return parsed_date
-    except (ValueError):
+    except (ValueError, TypeError):
         return None
+
+class Sample(db.Model):
+    __tablename__ = 'samples'
+    id = db.Column(db.Integer, primary_key=True)
+    patient_id = db.Column(db.String(20), nullable=False)
+    collection_date = db.Column(db.String(30), nullable=False)
+    sperm_count = db.Column(db.Integer, nullable=False)
+    motility_percentage = db.Column(db.Float, nullable=False)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "patient_id": self.patient_id,
+            "collection_date": self.collection_date,
+            "sperm_count": self.sperm_count,
+            "motility_percentage": self.motility_percentage
+        }
+    
+with app.app_context():
+    db.create_all()
 
 @app.route("/health", methods=["GET"])
 def health():
@@ -27,7 +45,24 @@ def health():
 @app.route("/samples", methods=["GET","POST"])
 def get_samples():
     if request.method == "GET":
-        return jsonify(samples), 200
+
+        query = Sample.query
+
+        min_motility = request.args.get("min_motility")
+        if min_motility:
+            try:
+                min_motility = int(min_motility)
+                query = query.filter(Sample.motility_percentage >= min_motility)
+            except (ValueError, TypeError):
+                return jsonify({"error": "incorrect args past into route"}), 400
+        patient_id = request.args.get("patient_id")
+        if patient_id:
+            query = query.filter(Sample.patient_id == patient_id)
+        
+        samples = query.all()
+
+        
+        return jsonify([samp.to_dict() for samp in samples]), 200
     
     if not request.is_json:
         return jsonify({"error": "must be in JSON format"}), 415
@@ -40,9 +75,9 @@ def get_samples():
     if missing:
         return jsonify({"error": f"missing required fields {missing}"}), 400
     
-    date = verify_date(data["collection_date"])
+    date = data["collection_date"]
     if not date:
-        return jsonify({"error": "not a valid collection date (YYYY-mm-dd)"}), 400
+        return jsonify({"error": "not a valid date, must be in YYYY-mm-dd format"}), 400
     
     try:
         sperm = int(data["sperm_count"])
@@ -57,28 +92,24 @@ def get_samples():
     except (ValueError, TypeError):
         return jsonify({"error": "motility percentage must be a float"}), 400
     
-    id = max((d["id"] for d in samples), default=0) + 1
-
-    sample = {"id": id, "patient_id": data["patient_id"], "collection_date": date.isoformat(), "sperm_count": sperm, "motility_percentage": motility}
-
-    samples.append(sample)
-    return jsonify(sample), 201
+    sample = Sample(patient_id = data["patient_id"], collection_date = data["collection_date"], sperm_count = sperm, motility_percentage = motility)
+    db.session.add(sample)
+    db.session.commit()
+    
+    return jsonify(sample.to_dict()), 201
 
 
 # Get samples by id
 @app.route("/samples/<int:sample_id>", methods=["GET"])
 def find_sample(sample_id):
-    sample = find_sample_by_id(sample_id)
-    if not sample:
-        return jsonify({"error":f"sample with id of {sample_id} not found"}), 404
-    return jsonify(sample), 200
+    sample = db.get_or_404(Sample, sample_id)
+    return jsonify(sample.to_dict()), 200
 
 # update samples (partial okay)
 @app.route("/samples/<int:sample_id>", methods=["PUT"])
 def update_sample(sample_id):
-    sample = find_sample_by_id(sample_id)
-    if not sample:
-        return jsonify({"error": f"couldnt find sample of {sample_id}"}), 404
+    sample = db.get_or_404(Sample, sample_id)
+   
     
     if not request.is_json:
         return jsonify({"error": "must be in json format"}), 415
@@ -86,19 +117,19 @@ def update_sample(sample_id):
     data = request.get_json()
 
     if "patient_id" in data:
-        sample["patient_id"] = data["patient_id"]
+        sample.patient_id = data["patient_id"]
     
     if "collection_date" in data:
         date = verify_date(data["collection_date"])
         if not date:
-            return jsonify({"error": "not a valid date (YYYY-mm-dd)"}), 400
-        sample["collection_date"] = date
+            return jsonify({"error": "not a valid date must be in YYYY-mm-dd format"}), 400
+        sample.collection_date = data["collection_date"]
     
     if "sperm_count" in data:
         try:
             sperm = int(data["sperm_count"])
 
-            sample["sperm_count"] = sperm
+            sample.sperm_count = sperm
         except (ValueError, TypeError):
             return jsonify({"error": "sperm count must be an int"}), 400
     if "motility_percentage" in data:
@@ -107,10 +138,27 @@ def update_sample(sample_id):
 
             if not (0.0 <= motility <= 100):
                 return jsonify({"error": "motility must be between 0 and 100"}), 400
-            sample["motility_percentage"] = motility
+            sample.motility_percentage = motility
         except (ValueError, TypeError):
             return jsonify({"error": "motiltity must be a float"}), 400
-    return jsonify(sample), 200
+        
+    db.session.commit()
+    return jsonify(sample.to_dict()), 200
+
+@app.route("/samples/<int:sample_id>", methods=["DELETE"])
+def delete_sample(sample_id):
+    sample = db.get_or_404(Sample, sample_id)
+    db.session.delete(sample)
+    db.session.commit()
+    return jsonify({"message": f"sample of id {sample_id} successfully deleted"}), 200
+
+@app.route("/samples?min_motility=75&patient_id=P001", methods=["GET"])
+def get_sample_by_params(min_motility, patient_id):
+    container = []
+    for samp in Sample.query.all():
+        if samp.min_motility > 75 and samp.patient_id == "P001":
+            container.append(samp)
+    return jsonify([c.to_dict() for c in container]), 200
 
 if __name__ == '__main__':
     app.run(debug=True, host="0.0.0.0", port = 5000)
