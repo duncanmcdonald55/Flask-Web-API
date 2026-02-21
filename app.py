@@ -152,13 +152,7 @@ def delete_sample(sample_id):
     db.session.commit()
     return jsonify({"message": f"sample of id {sample_id} successfully deleted"}), 200
 
-@app.route("/samples?min_motility=75&patient_id=P001", methods=["GET"])
-def get_sample_by_params(min_motility, patient_id):
-    container = []
-    for samp in Sample.query.all():
-        if samp.min_motility > 75 and samp.patient_id == "P001":
-            container.append(samp)
-    return jsonify([c.to_dict() for c in container]), 200
+
 
 if __name__ == '__main__':
     app.run(debug=True, host="0.0.0.0", port = 5000)
